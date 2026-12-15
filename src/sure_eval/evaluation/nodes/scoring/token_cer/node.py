@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import unicodedata
 
-from sure_eval.evaluation.core.types import KeyTextFiles, PipelineNodeResult
+from sure_eval.evaluation.core.types import EditSampleCallback, KeyTextFiles, PipelineNodeResult
 from sure_eval.evaluation.nodes.normalization.aispeech_norm.node import _parse_key_text_line
 from sure_eval.evaluation.nodes.normalization.canonical_itn.chain import tokenize
 
@@ -38,7 +38,9 @@ def _require_rapidfuzz():
     return Levenshtein
 
 
-def score_token_cer(files: KeyTextFiles) -> tuple[KeyTextFiles, PipelineNodeResult]:
+def score_token_cer(
+    files: KeyTextFiles, *, on_sample: EditSampleCallback | None = None
+) -> tuple[KeyTextFiles, PipelineNodeResult]:
     """Score canonical key-text files with token-level edit distance."""
 
     return score_key_text_tokens(
@@ -48,6 +50,7 @@ def score_token_cer(files: KeyTextFiles) -> tuple[KeyTextFiles, PipelineNodeResu
         node_id=NODE_ID,
         version=NODE_VERSION,
         internal_stages=INTERNAL_STAGES,
+        on_sample=on_sample,
     )
 
 
@@ -59,6 +62,7 @@ def score_key_text_tokens(
     node_id: str,
     version: str,
     internal_stages: tuple[str, ...],
+    on_sample: EditSampleCallback | None = None,
 ) -> tuple[KeyTextFiles, PipelineNodeResult]:
     """Shared token-level scorer for canonical ASR routes."""
 
@@ -75,7 +79,8 @@ def score_key_text_tokens(
     spacing_repairs = 0
     for key, ref_text in ref_rows:
         ref_tokens = tokenize(ref_text)
-        hyp_tokens = tokenize(hyp_rows.get(key, ""))
+        hyp_text = hyp_rows.get(key, "")
+        hyp_tokens = tokenize(hyp_text)
         repaired = _repair_word_spacing(ref_tokens, hyp_tokens)
         if repaired is not None:
             ref_tokens, hyp_tokens, n_repairs = repaired
@@ -92,7 +97,11 @@ def score_key_text_tokens(
         sub += s
         dele += d
         ins += i
-        cor += len(ref_tokens) - s - d
+        correct = len(ref_tokens) - s - d
+        cor += correct
+        if on_sample is not None:
+            counts = {"all": len(ref_tokens), "cor": correct, "sub": s, "del": d, "ins": i}
+            on_sample(key, ref_text, hyp_text, counts)
 
     result: dict = {
         "all": total_ref,

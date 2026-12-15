@@ -7,6 +7,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 
+# Key, normalized reference and hypothesis, and per-utterance edit counts.
+EditSampleCallback = Callable[[str, str, str, dict[str, int]], None]
+
+
 @dataclass(frozen=True)
 class KeyTextFiles:
     """Reference and hypothesis files in key-tab-text format."""

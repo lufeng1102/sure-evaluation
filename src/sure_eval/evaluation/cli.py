@@ -28,6 +28,7 @@ from sure_eval.evaluation.cli_adapters import (
 )
 from sure_eval.evaluation.agent_plan import build_agent_plan, write_agent_plan
 from sure_eval.evaluation.cache import get_cache_root
+from sure_eval.evaluation.scripts.asr import SAMPLE_SCORES_FILENAME
 from sure_eval.evaluation.env_check import (
     EnvironmentCheckError,
     NodeEnvChecker,
@@ -287,6 +288,8 @@ def run_metric_pipeline(
     table.add_row("pipeline_id", summary["pipeline_id"])
     table.add_row("report", summary["report_path"])
     table.add_row("pipeline_description", summary["pipeline_description_path"])
+    if summary["task"] == "ASR":
+        table.add_row("sample_scores", str(Path(summary["output_dir"]) / SAMPLE_SCORES_FILENAME))
     console.print(table)
     if summary["task"] == "FULL_DUPLEX":
         for warning in summary.get("warnings", []):

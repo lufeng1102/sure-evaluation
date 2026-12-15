@@ -15,7 +15,7 @@ identically under the canonical ASR MER and WER pipeline IDs.
 
 from __future__ import annotations
 
-from sure_eval.evaluation.core.types import KeyTextFiles, PipelineNodeResult
+from sure_eval.evaluation.core.types import EditSampleCallback, KeyTextFiles, PipelineNodeResult
 from sure_eval.evaluation.nodes.scoring.token_cer.node import score_key_text_tokens
 
 NODE_ID = "scoring/token_mer"
@@ -27,6 +27,7 @@ def score_token_mer(
     files: KeyTextFiles,
     *,
     metric: str = "mer_canonical",
+    on_sample: EditSampleCallback | None = None,
 ) -> tuple[KeyTextFiles, PipelineNodeResult]:
     """Score canonical key-text files with mixed-token edit distance."""
 
@@ -37,4 +38,5 @@ def score_token_mer(
         node_id=NODE_ID,
         version=NODE_VERSION,
         internal_stages=INTERNAL_STAGES,
+        on_sample=on_sample,
     )

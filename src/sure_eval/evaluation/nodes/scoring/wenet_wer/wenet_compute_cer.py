@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import sys
 import unicodedata
+from collections.abc import Iterator
 from typing import Dict, List, Set
+
+from sure_eval.evaluation.core.types import EditSampleCallback
 
 # Constants
 remove_tag = True
@@ -243,6 +246,21 @@ class Calculator:
         return result
 
 
+def _key_text_rows(path: str) -> Iterator[tuple[str, str]]:
+    # Keep utterance IDs out of character tokenization, including non-ASCII IDs.
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            key, sep, text = line.rstrip("\r\n").partition("\t")
+            if not sep:  # Legacy whitespace-separated input.
+                parts = key.split(maxsplit=1)
+                if not parts:
+                    continue
+                key = parts[0]
+                text = parts[1] if len(parts) > 1 else ""
+            if key.strip():
+                yield key.strip(), text
+
+
 def compute_wer(
     ref_file: str,
     hyp_file: str,
@@ -251,6 +269,7 @@ def compute_wer(
     tochar: bool = False,
     split: Dict[str, List[str]] | None = None,
     verbose: int = 0,
+    on_sample: EditSampleCallback | None = None,
 ) -> Dict[str, int]:
     """
     Compute WER/CER between reference and hypothesis files.
@@ -263,6 +282,7 @@ def compute_wer(
         tochar: Whether to compute CER (character-level) instead of WER
         split: Dictionary of word splits
         verbose: Verbosity level
+        on_sample: Optional callback for each scored reference row.
         
     Returns:
         Dictionary with 'all', 'cor', 'sub', 'ins', 'del' counts
@@ -273,36 +293,20 @@ def compute_wer(
     if not case_sensitive:
         ignore_words = set([w.upper() for w in ignore_words])
     
-    # Load hypothesis
-    rec_set: Dict[str, List[str]] = {}
-    with open(hyp_file, 'r', encoding='utf-8') as fh:
-        for line in fh:
-            if tochar:
-                array = characterize(line)
-            else:
-                array = line.strip().split()
-            if len(array) == 0:
-                continue
-            fid = array[0]
-            rec_set[fid] = normalize(array[1:], ignore_words, case_sensitive, split)
+    def tokens(text: str) -> list[str]:
+        words = characterize(text) if tochar else text.split()
+        return normalize(words, ignore_words, case_sensitive, split)
 
-    # Compute WER
-    results = []
-    for line in open(ref_file, 'r', encoding='utf-8'):
-        if tochar:
-            array = characterize(line)
-        else:
-            array = line.rstrip('\n').split()
-        if len(array) == 0:
-            continue
-        fid = array[0]
+    rec_set = dict(_key_text_rows(hyp_file))
+    for fid, ref_text in _key_text_rows(ref_file):
         if fid not in rec_set:
             continue
-        lab = normalize(array[1:], ignore_words, case_sensitive, split)
-        rec = rec_set[fid]
-        result = calculator.calculate(lab, rec)
-        results.append(result)
-        
+        hyp_text = rec_set[fid]
+        result = calculator.calculate(tokens(ref_text), tokens(hyp_text))
+        if on_sample is not None:
+            counts = {name: result[name] for name in ("all", "cor", "sub", "del", "ins")}
+            on_sample(fid, ref_text, hyp_text, counts)
+
         if verbose:
             if result['all'] != 0:
                 wer = float(result['ins'] + result['sub'] + result['del']) * 100.0 / result['all']

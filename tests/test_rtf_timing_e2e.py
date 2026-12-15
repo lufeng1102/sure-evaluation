@@ -112,6 +112,17 @@ def test_report_score_tracks_input_duration_weights(tmp_path: Path) -> None:
     assert report["score"] == pytest.approx(weighted, rel=1e-6)
     assert report["score"] < arithmetic
 
+    samples = out_dir / "sample_scores.jsonl"
+    rows = [json.loads(line) for line in samples.read_text(encoding="utf-8").splitlines()]
+    assert rows[0] == {
+        "key": "short",
+        "metric": "rtf",
+        "score": 0.3,
+        "details": {"audio_seconds": 1.0, "total_compute_s": 0.3},
+    }
+    assert rows[1]["key"] == "long"
+    assert rows[1]["score"] == pytest.approx(0.03)
+
 
 def test_missing_timing_jsonl_fails_loudly(tmp_path: Path) -> None:
     """缺少 timing 输入时必须报错，而不是静默给出 0 分。"""

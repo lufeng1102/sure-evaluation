@@ -5,18 +5,20 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-from sure_eval.evaluation.core.types import KeyTextFiles, PipelineNodeResult
-from sure_eval.evaluation.nodes.scoring.wenet_wer.wenet_compute_cer import compute_wer
+from sure_eval.evaluation.core.types import EditSampleCallback, KeyTextFiles, PipelineNodeResult
+from sure_eval.evaluation.nodes.scoring.wenet_wer.wenet_compute_cer import _key_text_rows, compute_wer
 
 NODE_VERSION = "v1"
 INTERNAL_STAGES = ("tokenization", "case_normalization", "edit_distance")
 _MISSING_KEYS_SAMPLE_LIMIT = 10
 
 
-def score_wenet_wer(files: KeyTextFiles) -> tuple[KeyTextFiles, PipelineNodeResult]:
+def score_wenet_wer(
+    files: KeyTextFiles, *, on_sample: EditSampleCallback | None = None
+) -> tuple[KeyTextFiles, PipelineNodeResult]:
     """Score normalized key-text files with WeNet WER semantics."""
 
-    result = _compute_wer_with_coverage(files.ref_file, files.hyp_file, tochar=False)
+    result = _compute_wer_with_coverage(files.ref_file, files.hyp_file, tochar=False, on_sample=on_sample)
     _require_scored_tokens(result, metric="wer", ref_file=files.ref_file, hyp_file=files.hyp_file)
     score = _rate(result)
     result["wer"] = score
@@ -34,10 +36,12 @@ def score_wenet_wer(files: KeyTextFiles) -> tuple[KeyTextFiles, PipelineNodeResu
     )
 
 
-def score_wenet_cer(files: KeyTextFiles) -> tuple[KeyTextFiles, PipelineNodeResult]:
+def score_wenet_cer(
+    files: KeyTextFiles, *, on_sample: EditSampleCallback | None = None
+) -> tuple[KeyTextFiles, PipelineNodeResult]:
     """Score normalized key-text files with WeNet CER semantics."""
 
-    result = _compute_wer_with_coverage(files.ref_file, files.hyp_file, tochar=True)
+    result = _compute_wer_with_coverage(files.ref_file, files.hyp_file, tochar=True, on_sample=on_sample)
     _require_scored_tokens(result, metric="cer", ref_file=files.ref_file, hyp_file=files.hyp_file)
     score = _rate(result)
     result["cer"] = score
@@ -55,11 +59,15 @@ def score_wenet_cer(files: KeyTextFiles) -> tuple[KeyTextFiles, PipelineNodeResu
     )
 
 
-def score_codeswitch_mer(files: KeyTextFiles, *, normalization_details: dict) -> tuple[KeyTextFiles, PipelineNodeResult]:
+def score_codeswitch_mer(
+    files: KeyTextFiles, *, normalization_details: dict, on_sample: EditSampleCallback | None = None
+) -> tuple[KeyTextFiles, PipelineNodeResult]:
     """Score code-switch ASR with the same MER/WER/CER decomposition as legacy ASR."""
 
     side_outputs = normalization_details["side_outputs"]
-    mer_result = _compute_wer_with_coverage(side_outputs["ref_file"], side_outputs["hyp_file"])
+    mer_result = _compute_wer_with_coverage(
+        side_outputs["ref_file"], side_outputs["hyp_file"], on_sample=on_sample
+    )
     _require_scored_tokens(
         mer_result,
         metric="mer",
@@ -97,7 +105,9 @@ def score_codeswitch_mer(files: KeyTextFiles, *, normalization_details: dict) ->
     )
 
 
-def _compute_wer_with_coverage(ref_file: str, hyp_file: str, *, tochar: bool = False) -> dict:
+def _compute_wer_with_coverage(
+    ref_file: str, hyp_file: str, *, tochar: bool = False, on_sample: EditSampleCallback | None = None
+) -> dict:
     """Run ``compute_wer`` with utterance-coverage accounting.
 
     ``compute_wer`` silently skips reference utterances whose key is absent
@@ -106,8 +116,8 @@ def _compute_wer_with_coverage(ref_file: str, hyp_file: str, *, tochar: bool = F
     partial or mismatched hypothesis file can never pass as a clean run.
     """
 
-    ref_keys = _read_utt_keys(ref_file)
-    hyp_keys = _read_utt_keys(hyp_file)
+    ref_keys = [key for key, _ in _key_text_rows(ref_file)]
+    hyp_keys = [key for key, _ in _key_text_rows(hyp_file)]
     hyp_key_set = set(hyp_keys)
     ref_key_set = set(ref_keys)
     missing_keys = [key for key in ref_keys if key not in hyp_key_set]
@@ -119,7 +129,7 @@ def _compute_wer_with_coverage(ref_file: str, hyp_file: str, *, tochar: bool = F
         if missing_keys:
             filled_hyp_file = _fill_missing_hyp_utts(hyp_file, missing_keys)
             scored_hyp_file = filled_hyp_file
-        result = compute_wer(ref_file, scored_hyp_file, tochar=tochar)
+        result = compute_wer(ref_file, scored_hyp_file, tochar=tochar, on_sample=on_sample)
     finally:
         if filled_hyp_file is not None:
             Path(filled_hyp_file).unlink(missing_ok=True)
@@ -134,17 +144,6 @@ def _compute_wer_with_coverage(ref_file: str, hyp_file: str, *, tochar: bool = F
     if extra_keys:
         result["hyp_extra_keys_sample"] = extra_keys[:_MISSING_KEYS_SAMPLE_LIMIT]
     return result
-
-
-def _read_utt_keys(path: str) -> list[str]:
-    # Key extraction mirrors compute_wer: the first whitespace-delimited token.
-    keys: list[str] = []
-    with open(path, "r", encoding="utf-8") as handle:
-        for line in handle:
-            parts = line.split()
-            if parts:
-                keys.append(parts[0])
-    return keys
 
 
 def _fill_missing_hyp_utts(hyp_file: str, missing_keys: list[str]) -> str:

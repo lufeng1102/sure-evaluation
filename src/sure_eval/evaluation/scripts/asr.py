@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import tempfile
+from pathlib import Path
 
 from sure_eval.evaluation.scripts.contracts import (
     call_route_executor,
@@ -15,6 +17,8 @@ from sure_eval.evaluation.scripts.contracts import (
     route_execution_metric,
     write_route_run_outputs,
 )
+
+SAMPLE_SCORES_FILENAME = "sample_scores.jsonl"
 
 
 def describe_pipeline(
@@ -57,8 +61,7 @@ def run(
     - text routes (cer/wer/mer) consume ``ref_file`` + ``hyp_file``;
     - the performance route (rtf) consumes a ``timing_jsonl`` sidecar only.
 
-    ``output_dir`` is required by the script contract even though the in-process
-    pipeline returns its report directly.
+    The output directory contains the report, pipeline description and sample scores.
     """
 
     if not output_dir:
@@ -74,22 +77,30 @@ def run(
                 "the rtf route requires --timing-jsonl (a model-produced timing sidecar); "
                 "ref_file/hyp_file are not inputs of this route"
             )
-        report = call_route_executor(
-            route,
-            timing_jsonl=timing_jsonl,
-            language=route.get("language") or language or "en",
-            metric=executor_metric,
-        )
+        inputs = {"timing_jsonl": timing_jsonl}
     else:
-        report = call_route_executor(
-            route,
-            ref_file=ref_file,
-            hyp_file=hyp_file,
-            language=route.get("language") or language or description.language,
-            metric=executor_metric,
+        inputs = {
+            "ref_file": ref_file,
+            "hyp_file": hyp_file,
             **_executor_selectors_from_route(route),
-        )
-    return write_route_run_outputs(report=report, description=description, output_dir=output_dir)
+        }
+
+    output_path = Path(output_dir)
+    output_path.mkdir(parents=True, exist_ok=True)
+    # Publish only after the scorer and the route consistency checks have succeeded.
+    with tempfile.TemporaryDirectory(dir=output_path) as staging:
+        samples = Path(staging) / SAMPLE_SCORES_FILENAME
+        with samples.open("w", encoding="utf-8") as handle:
+            report = call_route_executor(
+                route,
+                language=route.get("language") or language or description.language,
+                metric=executor_metric,
+                sample_output=handle,
+                **inputs,
+            )
+        write_route_run_outputs(report=report, description=description, output_dir=output_dir)
+        samples.replace(output_path / SAMPLE_SCORES_FILENAME)
+    return report
 
 
 def _select_route(

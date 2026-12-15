@@ -156,6 +156,7 @@ sure-eval metric run \
   --output-dir .sure-eval-demo/asr-en-wer \
   --validate-env
 
+head -n 3 .sure-eval-demo/asr-en-wer/sample_scores.jsonl
 python -m json.tool .sure-eval-demo/asr-en-wer/report.json
 python -m json.tool .sure-eval-demo/asr-en-wer/pipeline_description.json
 ```

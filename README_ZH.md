@@ -137,9 +137,12 @@ sure-eval metric run \
   --output-dir .sure-eval-demo/asr-en-wer \
   --validate-env
 
+head -n 3 .sure-eval-demo/asr-en-wer/sample_scores.jsonl
 python -m json.tool .sure-eval-demo/asr-en-wer/report.json
 python -m json.tool .sure-eval-demo/asr-en-wer/pipeline_description.json
 ```
+
+ASR 评测会在输出目录生成 [`sample_scores.jsonl`](docs/tasks/asr.md#output-and-traceability)，每条样本占一行。文本评测保留原文、归一化文本和单条错误率，`details` 包含编辑距离计数。
 
 发现结果、pipeline JSON、运行摘要、`report.json` 和
 `pipeline_description.json` 中会出现同一个精确 `pipeline_id`。

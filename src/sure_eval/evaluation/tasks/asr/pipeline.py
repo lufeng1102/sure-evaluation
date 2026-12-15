@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
+from typing import TextIO
 
 from sure_eval.evaluation.core.pipeline import run_pipeline
 from sure_eval.evaluation.core.types import (
+    EditSampleCallback,
     EvaluationFiles,
     EvaluationReport,
     KeyTextFiles,
@@ -67,6 +70,7 @@ from sure_eval.evaluation.pipeline_identity import (
     component_trace_ids,
     node_component,
 )
+from sure_eval.evaluation.tasks.asr.sample_scores import edit_sample_writer, write_rtf_samples
 
 _ASR_CONTRACTS = {
     "cer": MetricInputContract(
@@ -124,6 +128,7 @@ def evaluate_rtf_files(
     timing_jsonl: str,
     metric: str = "rtf",
     language: str = "en",
+    sample_output: TextIO | None = None,
     **_ignored: object,
 ) -> EvaluationReport:
     """Score streaming RTF from a model-produced timing sidecar.
@@ -142,6 +147,8 @@ def evaluate_rtf_files(
 
     bundle = load_timing(timing_jsonl)
     _, node_result = score_streaming_rtf(bundle)
+    if sample_output is not None:
+        write_rtf_samples(sample_output, bundle)
     details = node_result.details["result"]
 
     components = (node_component("scoring/streaming_rtf"),)
@@ -174,6 +181,7 @@ def evaluate_asr_files(
     metric: str,
     normalizer: str | None = None,
     scorer: str | None = None,
+    sample_output: TextIO | None = None,
 ) -> EvaluationReport:
     """Evaluate ASR key-text files through the configured task pipeline."""
 
@@ -183,6 +191,13 @@ def evaluate_asr_files(
     )
     input_files = EvaluationFiles.from_ref_hyp(ref_file=ref_file, hyp_file=hyp_file)
     _ASR_CONTRACTS[normalized_metric].validate(input_files)
+    on_sample = None
+    if sample_output is not None:
+        if normalized_scorer == "sctk_sclite":
+            raise ValueError("Sample scores are unavailable for the external SCTK scorer")
+        on_sample = edit_sample_writer(
+            sample_output, canonical_metric(normalized_metric), ref_file, hyp_file
+        )
     if language == "cs" and normalized_metric not in _CANONICAL_METRICS:
         if normalized_metric != "mer":
             raise ValueError(f"Unsupported code-switch ASR metric: {normalized_metric}")
@@ -191,7 +206,7 @@ def evaluate_asr_files(
         if normalizer:
             raise ValueError("ASR code-switch MER does not support explicit normalizer selection")
         return _evaluate_codeswitch(
-            ref_file, hyp_file, metric=normalized_metric, input_files=input_files
+            ref_file, hyp_file, metric=normalized_metric, input_files=input_files, on_sample=on_sample
         )
     normalized_normalizer = _normalize_normalizer(
         language=language,
@@ -206,6 +221,7 @@ def evaluate_asr_files(
             metric=normalized_metric,
             normalizer=normalized_normalizer,
             scorer=normalized_scorer,
+            on_sample=on_sample,
             input_files=input_files,
         )
     raise ValueError(f"Unsupported ASR metric for language={language}: {metric}")
@@ -220,12 +236,15 @@ def _evaluate_regular(
     normalizer: str,
     scorer: str,
     input_files: EvaluationFiles,
+    on_sample: EditSampleCallback | None,
 ) -> EvaluationReport:
     input_contract = _ASR_CONTRACTS[metric]
     normalizer_node, normalizer_label = _normalization_node(
         language=language, normalizer=normalizer
     )
     scoring_node, score_label = _scoring_node(metric=metric, scorer=scorer)
+    if on_sample is not None:
+        scoring_node = partial(scoring_node, on_sample=on_sample)
     components = (
         _normalizer_component(language=language, normalizer_label=normalizer_label),
         node_component(_scoring_node_id(score_label)),
@@ -271,6 +290,7 @@ def _evaluate_codeswitch(
     *,
     metric: str,
     input_files: EvaluationFiles,
+    on_sample: EditSampleCallback | None,
 ) -> EvaluationReport:
     if metric != "mer":
         raise ValueError(f"Unsupported code-switch ASR metric: {metric}")
@@ -289,6 +309,7 @@ def _evaluate_codeswitch(
         _, score_result = score_codeswitch_mer(
             normalized_files,
             normalization_details=norm_result.details,
+            on_sample=on_sample,
         )
         trace = (norm_result, score_result)
         scoring_result = score_result.details["result"]
@@ -492,7 +513,7 @@ def _scoring_node(*, metric: str, scorer: str):
         return score_token_cer, "token_cer"
     if scorer == "token_mer" and metric in {"mer_canonical", "wer_canonical"}:
         return (
-            lambda files: score_token_mer(files, metric=metric),
+            partial(score_token_mer, metric=metric),
             "token_mer",
         )
     if scorer == "wenet":

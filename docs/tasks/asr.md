@@ -10,7 +10,7 @@ sure-eval metric routes asr --language zh --metric cer
 
 ## Metrics And Pipelines
 
-ASR reports only the public metrics `cer`, `wer`, and `mer`. Each metric can
+Transcript metrics are `cer`, `wer`, and `mer`. Each metric can
 have multiple concrete pipeline IDs when the normalization or scoring nodes
 differ. Use `--metric` for the default pipeline and `--pipeline-id` for a
 specific non-default pipeline.
@@ -140,6 +140,40 @@ print(report.metric, report.score)  # cer, score
   `computation_node_ids`, `nodes`, relative `task_config_path`,
   `route_config_path`, `describe_entrypoint`, `script_entrypoint`, and
   `executor`.
+- `sample_scores.jsonl` contains one UTF-8 JSON object per scored reference
+  utterance, in reference order. This file includes the original transcripts.
+  It lives alongside `report.json` in the selected output directory.
+
+A CER row looks like this (formatted for readability).
+
+```json
+{
+  "key": "utt_002",
+  "metric": "cer",
+  "score": 0.25,
+  "reference": "今天晴天。",
+  "hypothesis": "今天阴天",
+  "normalized_reference": "今天晴天",
+  "normalized_hypothesis": "今天阴天",
+  "hyp_missing": false,
+  "details": {"all": 4, "cor": 3, "sub": 1, "del": 0, "ins": 0}
+}
+```
+
+The normalized fields show the text passed to the scorer before tokenization.
+The counts reflect the actual scoring units, including canonical spacing repairs.
+For code-switch MER, each row covers the mixed transcript. The language-specific
+summaries stay in `report.json`.
+
+The error rate is `(sub + del + ins) / all`. A zero-length reference has a
+`null` score and still contributes its insertions. To reproduce the corpus
+score, sum each count before dividing. Missing hypotheses use empty text and
+`hyp_missing: true`. An explicit empty hypothesis has `hyp_missing: false`.
+Hypothesis-only keys appear in the coverage statistics and have no score row.
+
+The streaming `rtf` route writes one row per timing record with `key`, `metric`,
+`score`, and `details`. Its score is `total_compute_s / audio_seconds`, with both
+durations in `details`.
 
 The route config is
 `src/sure_eval/evaluation/tasks/asr/routes.yaml`. The script entrypoint is
